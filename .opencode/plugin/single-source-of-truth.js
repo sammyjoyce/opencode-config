@@ -1,86 +1,76 @@
-// .opencode/plugin/single-source-of-truth.js
 // Blocks variant filenames ("enhanced", "simple", "refactored", "v2", etc.)
 //
-// Rationale: enforce single sources of truth—update existing files instead of
-// creating alternates. Shows a visible error and hints corrective behavior.
+// Enforce a single source of truth. Update existing files instead of creating alternates.
+// Show a visible error that explains the required correction.
 //
 // Tested with OpenCode plugin API ("tool.execute.before") and the write/patch tools.
 // Ref: https://opencode.ai/docs/plugins/  and  https://opencode.ai/docs/modes/
 
 import path from "node:path";
 
+const BANNED_VARIANT_TOKENS = new Set([
+  "enhanced", "enhance",
+  "simple", "simplified",
+  "refactored", "refactor",
+  "optimized", "optimize",
+  "alternate", "alternative", "alt",
+  "new", "final", "updated", "rewrite",
+  "copy", "backup", "bak",
+  "temp", "tmp",
+  "legacy", "old",
+]);
+
+const isVersionToken = (token) => /^v\d+$/.test(token);
+
+const tokenizeBasename = (basename) => {
+  const stem = basename.replace(/\.[^.]+$/, "");
+  const snake = stem.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
+  return snake.split(/[^a-z0-9]+/).filter(Boolean);
+};
+
+const shouldBlockPath = (filePath) => {
+  const tokens = tokenizeBasename(path.basename(filePath));
+  return tokens.some(
+    (token) => BANNED_VARIANT_TOKENS.has(token) || isVersionToken(token),
+  );
+};
+
 export const SingleSourceOfTruthGuard = async ({ client }) => {
-  // Default banned tokens (case-insensitive). Tune to taste.
-  const BANNED = new Set([
-    "enhanced", "enhance",
-    "simple", "simplified",
-    "refactored", "refactor",
-    "optimized", "optimize",
-    "alternate", "alternative", "alt",
-    "new", "final", "updated", "rewrite",
-    "copy", "backup", "bak",
-    "temp", "tmp",
-    "legacy", "old",
-  ]);
-
-  // Helper: detect v2/v3/... tokens
-  const isVersionToken = (t) => /^v\d+$/.test(t);
-
-  // Normalize CamelCase to snake-ish for token matching
-  const tokenize = (basename) => {
-    const stem = basename.replace(/\.[^.]+$/, "");
-    const snake = stem.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-    return snake.split(/[^a-z0-9]+/).filter(Boolean);
-  };
-
-  const shouldBlockPath = (filePath) => {
-    const base = path.basename(filePath);
-    const tokens = tokenize(base);
-    return tokens.some((t) => BANNED.has(t) || isVersionToken(t));
-  };
-
   const reject = async (filePath, via) => {
     const msg =
-      `❌ Rejected ${via} for "${filePath}". ` +
-      "This project enforces a single source of truth—update the existing file " +
-      "instead of creating a variant (e.g., “enhanced”, “simple”, “v2”). " +
+      `Rejected ${via} for "${filePath}". ` +
+      "This project enforces a single source of truth. Update the existing file " +
+      "instead of creating a variant, for example, enhanced, simple, or v2. " +
       "Please produce an in-place edit or a patch that updates the original.";
-    // Best-effort toast in the TUI (non-fatal if unsupported)
+    // Try to show a TUI toast without changing enforcement.
     try {
       await client.tui.showToast({ message: msg, variant: "error" });
-      // SDK exposes TUI APIs; safe to call from plugins. 
-      // See: opencode SDK -> TUI APIs.
-    } catch (_) {}
+    } catch {
+      // Throwing below enforces the rejection when a toast is unavailable.
+    }
     throw new Error(msg);
+  };
+
+  const addNextPatchPath = (out, lines, start) => {
+    for (let i = start; i < Math.min(start + 6, lines.length); i++) {
+      const match = /^\+\+\+\s+b\/(.+)$/.exec(lines[i]);
+      if (match) out.add(match[1]);
+    }
   };
 
   // Parse new-file additions from a unified diff (patch tool)
   const parseNewFilesFromPatch = (patchText) => {
     const out = new Set();
     if (typeof patchText !== "string") return out;
+
     const lines = patchText.split("\n");
     for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
+      if (!/^diff --git a\/.+ b\/(.+)$/.test(lines[i])) continue;
 
-      // new file indicated by 'new file mode' OR '--- /dev/null' + '+++ b/<path>'
-      if (/^diff --git a\/.+ b\/(.+)$/.test(line)) {
-        // Look ahead for explicit markers
-        for (let j = i + 1; j < Math.min(i + 8, lines.length); j++) {
-          if (/^new file mode /.test(lines[j])) {
-            // Next '+++ b/<path>' will hold path
-            for (let k = j; k < Math.min(j + 6, lines.length); k++) {
-              const m = /^\+\+\+\s+b\/(.+)$/.exec(lines[k]);
-              if (m) out.add(m[1]);
-            }
-            break;
-          }
-          if (/^---\s+\/dev\/null$/.test(lines[j])) {
-            for (let k = j; k < Math.min(j + 6, lines.length); k++) {
-              const m = /^\+\+\+\s+b\/(.+)$/.exec(lines[k]);
-              if (m) out.add(m[1]);
-            }
-            break;
-          }
+      for (let j = i + 1; j < Math.min(i + 8, lines.length); j++) {
+        if (/^new file mode /.test(lines[j]) || /^---\s+\/dev\/null$/.test(lines[j])) {
+          addNextPatchPath(out, lines, j);
+          break;
         }
       }
     }
@@ -114,8 +104,6 @@ export const SingleSourceOfTruthGuard = async ({ client }) => {
         }
       }
 
-      // You *could* also guard 'edit' if it ever tries to create new files,
-      // but OpenCode’s write/patch cover creation; edit is for modifying existing files.
     },
   };
 };

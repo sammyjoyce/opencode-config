@@ -46,7 +46,7 @@
       }
     },
     "codebase-search": {
-      "description": "Finds files relevant to queries using efficient search tools",
+      "description": "Finds files relevant to a query.",
       "mode": "subagent",
       "model": "opencode/grok-code",
       "options": {
@@ -67,7 +67,7 @@
       }
     },
     "oracle": {
-      "description": "Expert AI advisor for advanced reasoning, technical guidance, code reviews and architectural advice",
+      "description": "Engineering advisor for technical guidance, code reviews, and architecture.",
       "mode": "subagent",
       "model": "opencode/gpt-5-codex",
       "prompt": "{file:./prompts/oracle.txt}",
@@ -88,7 +88,7 @@
       "prompt": "{file:./prompts/plan.txt}"
     },
     "shopify-expert": {
-      "description": "Specialized agent for Shopify development with access to Shopify, React, and web framework documentation",
+      "description": "Shopify development agent with documentation tools for Shopify, React, and web frameworks.",
       "mode": "subagent",
       "model": "anthropic/claude-sonnet-4-20250514",
       "prompt": "{file:./prompts/shopify-expert.txt}",
