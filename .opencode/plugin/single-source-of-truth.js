@@ -3,9 +3,6 @@
 // Enforce a single source of truth. Update existing files instead of creating alternates.
 // Show a visible error that explains the required correction.
 //
-// Tested with OpenCode plugin API ("tool.execute.before") and the write/patch tools.
-// Ref: https://opencode.ai/docs/plugins/  and  https://opencode.ai/docs/modes/
-
 import path from "node:path";
 
 const BANNED_VARIANT_TOKENS = new Set([
@@ -51,13 +48,6 @@ export const SingleSourceOfTruthGuard = async ({ client }) => {
     throw new Error(msg);
   };
 
-  const addNextPatchPath = (out, lines, start) => {
-    for (let i = start; i < Math.min(start + 6, lines.length); i++) {
-      const match = /^\+\+\+\s+b\/(.+)$/.exec(lines[i]);
-      if (match) out.add(match[1]);
-    }
-  };
-
   // Parse new-file additions from a unified diff (patch tool)
   const parseNewFilesFromPatch = (patchText) => {
     const out = new Set();
@@ -65,35 +55,25 @@ export const SingleSourceOfTruthGuard = async ({ client }) => {
 
     const lines = patchText.split("\n");
     for (let i = 0; i < lines.length; i++) {
-      if (!/^diff --git a\/.+ b\/(.+)$/.test(lines[i])) continue;
+      if (!/^---\s+\/dev\/null$/.test(lines[i])) continue;
 
-      for (let j = i + 1; j < Math.min(i + 8, lines.length); j++) {
-        if (/^new file mode /.test(lines[j]) || /^---\s+\/dev\/null$/.test(lines[j])) {
-          addNextPatchPath(out, lines, j);
-          break;
-        }
-      }
+      const match = /^\+\+\+\s+b\/(.+)$/.exec(lines[i + 1]);
+      if (match) out.add(match[1]);
     }
     return out;
   };
 
   return {
-    // Runs before any tool is executed.
-    // Ref example pattern (.env guard): opencode.ai/docs/plugins
     "tool.execute.before": async (input, output) => {
       const tool = input?.tool;
 
-      // 1) Direct file creation
       if (tool === "write") {
-        // write tool args typically: { filePath: string, content: string }
-        // Confirmed in multiple issue threads (schema expects 'filePath', 'content' as strings).
         const p = output?.args?.filePath ?? output?.args?.path;
         if (typeof p === "string" && shouldBlockPath(p)) {
           await reject(p, "write");
         }
       }
 
-      // 2) Patches that add files
       if (tool === "patch") {
         const patchText = output?.args?.patch ?? output?.args?.content;
         const newFiles = parseNewFilesFromPatch(patchText);
@@ -107,4 +87,3 @@ export const SingleSourceOfTruthGuard = async ({ client }) => {
     },
   };
 };
-
